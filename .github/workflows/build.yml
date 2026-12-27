@@ -1,0 +1,83 @@
+name: Build Tailscale Android ARMv7
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-armv7-build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: write
+    env:
+      SOURCE_SHA: bd219a1824803eebe7d61aa7454d94c684f2d22d
+      GO_VERSION: go1.27.4
+    steps:
+      - name: Fetch exact upstream source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream fetch --depth=1 https://github.com/tailscale/tailscale.git "$SOURCE_SHA"
+          git -C upstream checkout --detach FETCH_HEAD
+          test "$(git -C upstream rev-parse HEAD)" = "$SOURCE_SHA"
+          grep -Fx 'go 1.27.4' upstream/go.mod
+      - name: Compile Android API 28 ARMv7
+        shell: bash
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          export GOTOOLCHAIN="$GO_VERSION"
+          export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
+          go version
+          test "$(go env GOVERSION)" = "$GO_VERSION"
+          NDK=""
+          for path in "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_LATEST_HOME:-}" "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/ndk/*; do
+            if [[ -x "$path/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi28-clang" ]]; then NDK="$path"; break; fi
+          done
+          test -n "$NDK"
+          export GOOS=android GOARCH=arm GOARM=7 CGO_ENABLED=1
+          export CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi28-clang"
+          export CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi28-clang++"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          go build -mod=readonly -trimpath -buildvcs=true -buildmode=pie -ldflags "-s -w -X tailscale.com/version.shortStamp=1.106.6 -X tailscale.com/version.longStamp=1.106.6-tbd219a1-android-armv7-experimental" -o "$GITHUB_WORKSPACE/out/" ./cmd/tailscale ./cmd/tailscaled
+          go mod verify
+          test -z "$(git status --porcelain --untracked-files=no)"
+          cp LICENSE "$GITHUB_WORKSPACE/out/LICENSE.upstream"
+          for doc in NOTICE NOTICE.txt COPYING; do
+            if [[ -f "$doc" ]]; then cp "$doc" "$GITHUB_WORKSPACE/out/"; fi
+          done
+      - name: Verify artifact architecture and checksums
+        shell: bash
+        working-directory: out
+        run: |
+          set -euo pipefail
+          export GOTOOLCHAIN="$GO_VERSION"
+          for f in tailscale tailscaled; do
+            test -s "$f"
+            file "$f"
+            readelf -h "$f" | grep -E 'Class:.*ELF32'
+            readelf -h "$f" | grep -E 'Machine:.*ARM'
+            readelf -l "$f" | grep -F '/system/bin/linker]'
+            go version -m "$f" > "$f.buildinfo.txt"
+            grep -F 'GOOS=android' "$f.buildinfo.txt"
+            grep -F 'GOARCH=arm' "$f.buildinfo.txt"
+            grep -F "vcs.revision=$SOURCE_SHA" "$f.buildinfo.txt"
+          done
+          sha256sum tailscale tailscaled > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish explicitly experimental public release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: out
+        run: |
+          set -euo pipefail
+          tag="android-armv7-1.106.6-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" ./* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Experimental Android ARMv7 build of Tailscale 1.106.6" --notes "Unofficial build of upstream commit bd219a1824803eebe7d61aa7454d94c684f2d22d for Android API 28 / ARMv7. Not runtime tested. See upstream BSD license and SHA256SUMS."
