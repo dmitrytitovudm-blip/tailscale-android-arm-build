@@ -46,7 +46,7 @@ jobs:
           export CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi28-clang"
           export CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi28-clang++"
           mkdir -p "$GITHUB_WORKSPACE/out"
-          go build -tags ts_omit_ssh -mod=readonly -trimpath -buildvcs=true -buildmode=pie -ldflags "-s -w -X tailscale.com/version.shortStamp=1.106.6 -X tailscale.com/version.longStamp=1.106.6-tbd219a1-android-armv7-experimental" -o "$GITHUB_WORKSPACE/out/" ./cmd/tailscale ./cmd/tailscaled
+          go build -tags ts_omit_ssh,ts_omit_systray -mod=readonly -trimpath -buildvcs=true -buildmode=pie -ldflags "-s -w -X tailscale.com/version.shortStamp=1.106.6 -X tailscale.com/version.longStamp=1.106.6-tbd219a1-android-armv7-experimental" -o "$GITHUB_WORKSPACE/out/" ./cmd/tailscale ./cmd/tailscaled
           go mod verify
           test -z "$(git status --porcelain --untracked-files=no)"
           cp LICENSE "$GITHUB_WORKSPACE/out/LICENSE.upstream"
